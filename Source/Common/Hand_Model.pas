@@ -39,11 +39,18 @@ type
     procedure MirrorX;
     // Growth は 0～1。共有モデルの頂点を複製してから爪先を変形する。
     procedure SetNailGrowth(Growth: Single);
+    // 基準モデルの前腕と根のボーンを LengthPercent（0～100）に合わせて変形する。
+    procedure SetArmLength(LengthPercent: Single);
   end;
 
 const
   HandAnchorWidth = 204;
   HandAnchorHeight = 604;
+  DefaultArmLength = 50;
+
+// 基準の前腕端からの増減をモデル座標で返す。アンカーと編集プレビューに使う。
+function HandArmSpanDelta(LengthPercent: Single): Single;
+function HandArmAnchorHeight(LengthPercent: Single): Single;
 
 // DLL 初期化時に右手を生成する。Mirror は同じモデルと関節を左右反転する。
 function HandProportions(Age: THandAge; Sex: THandSex): THandProportions;
@@ -125,6 +132,7 @@ const
     (X:18; Y:93; Z:0), (X:30; Y:87; Z:2));
   ForearmEnd: TVec3 = (X:4; Y:283; Z:2);
   Wrist: TVec3 = (X:7; Y:125; Z:0);
+  ForearmSurfaceLength = 173; // 手首から基準の前腕の切り口まで。
   FingerBaseCaps: array[THandDigit] of Single = (15,20,23,20,20);
   FingerTipCaps: array[THandDigit] of Single = (10,10,11,10,9);
 
@@ -519,6 +527,73 @@ begin
   // 他のオブジェクトやプレビューと共有している基準の頂点を保持する。
   Skin.Vertices := Copy(Skin.Vertices);
   ApplyNailGrowth(Skin,Details,NailSamples,EnsureRange(Growth,0.0,1.0));
+end;
+
+function ArmLengthScale(LengthPercent: Single): Single;
+begin
+  // 0 では前腕を手首の切り口へ縮め、閉じた面と法線を保てる厚みだけ残す。
+  Result := EnsureRange(LengthPercent/DefaultArmLength,0.0035,2.0);
+end;
+
+function HandArmSpanDelta(LengthPercent: Single): Single;
+begin
+  Result := ForearmSurfaceLength*(ArmLengthScale(LengthPercent)-1);
+end;
+
+function HandArmAnchorHeight(LengthPercent: Single): Single;
+begin
+  // 回転の原点を手側に保つため、前腕を伸ばした分だけ上下対称に範囲を確保する。
+  Result := HandAnchorHeight+2*Max(0,HandArmSpanDelta(LengthPercent));
+end;
+
+procedure THandModel.SetArmLength(LengthPercent: Single);
+var
+  WristPoint, P, N: TVec3;
+  V: ^THandVertex;
+  LongitudinalScale, WidthChange, DepthChange, Along, Ease, Slope, Width, Depth: Single;
+  I: Integer;
+begin
+  if LengthPercent = DefaultArmLength then Exit;
+  LongitudinalScale := ArmLengthScale(LengthPercent);
+  if LongitudinalScale < 1 then
+  begin
+    WidthChange := 0.23*(LongitudinalScale-1);
+    DepthChange := 0.42*(LongitudinalScale-1);
+  end
+  else
+  begin
+    WidthChange := 0.16*(LongitudinalScale-1);
+    DepthChange := 0.14*(LongitudinalScale-1);
+  end;
+
+  // 共有している基準頂点と関節を保持し、手首より先の手の形は固定する。
+  Skin.Vertices := Copy(Skin.Vertices);
+  Joints := Copy(Joints);
+  WristPoint := Joints[1].Position;
+  for I := 0 to High(Skin.Vertices) do
+  begin
+    V := @Skin.Vertices[I];
+    P := Subtract(V^.Position,WristPoint);
+    if P.Y <= 0 then Continue;
+    Along := Min(1,P.Y/ForearmSurfaceLength);
+    Ease := Along*Along*(3-2*Along);
+    Width := 1+WidthChange*Ease;
+    Depth := 1+DepthChange*Ease;
+    // 手首に滑らかにつなぎ、肘側へ向かう太さの変化を法線にも反映する。
+    Slope := 6*Along*(1-Along)/ForearmSurfaceLength;
+    N := V^.Normal;
+    N.X := N.X/Width;
+    N.Z := N.Z/Depth;
+    N.Y := (N.Y-Slope*(N.X*P.X*WidthChange+N.Z*P.Z*DepthChange))/LongitudinalScale;
+    V^.Normal := Normalize(N);
+    V^.Position := Add(WristPoint,Vec(P.X*Width,P.Y*LongitudinalScale,P.Z*Depth));
+  end;
+
+  P := Subtract(Joints[0].Position,WristPoint);
+  Along := P.Y/ForearmSurfaceLength;
+  Ease := Along*Along*(3-2*Along);
+  Joints[0].Position := Add(WristPoint,
+    Vec(P.X*(1+WidthChange*Ease),P.Y*LongitudinalScale,P.Z*(1+DepthChange*Ease)));
 end;
 
 function BuildHandModel(Mirror: Boolean): THandModel;

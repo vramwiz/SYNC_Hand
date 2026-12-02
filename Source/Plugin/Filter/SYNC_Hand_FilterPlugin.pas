@@ -101,7 +101,7 @@ var
   LegacySkinRule, LegacyPoseRule, LegacyMixRule, EditDataRule: TFILTER_ITEM_HIDE_RULE;
   EditButton: TFILTER_ITEM_BUTTON;
   EditData: TFILTER_ITEM_STRING;
-  MixItem, LegacyMixItem, NailGrowthItem: TFILTER_ITEM_TRACK;
+  MixItem, LegacyMixItem, NailGrowthItem, ArmLengthItem: TFILTER_ITEM_TRACK;
   BeforeItem, AfterItem, LegacyPoseItem, SexItem, AgeItem, StyleItem, GlossItem: TFILTER_ITEM_SELECT;
 
 procedure SetHandHostVersion(Version: Cardinal);
@@ -229,6 +229,9 @@ begin
   if StyleItem.Value in [Ord(hdsIllustration),Ord(hdsAnime)] then
     Result.Style := THandDrawStyle(StyleItem.Value);
   Result.Mirrored := MirrorItem.Value <> 0;
+  Result.ArmLength := DefaultArmLength;
+  if not IsNan(ArmLengthItem.Value) then
+    Result.ArmLength := EnsureRange(ArmLengthItem.Value,0.0,100.0);
   Result.Sex := hsMale;
   if SexItem.Value = Ord(hsFemale) then Result.Sex := hsFemale;
   Result.Age := haAdult;
@@ -394,6 +397,7 @@ begin
   RegisterColor(CreaseItem,'シワ',DefaultCreaseColor);
   RegisterColor(PalmCreaseItem,'手のひらのシワ',DefaultPalmCreaseColor);
   AddCheck(MirrorItem,'左右反転',0);
+  AddTrack(ArmLengthItem,'腕の長さ',DefaultArmLength,0,100,1);
   AddSelect(SexItem,'性別',Ord(hsMale),@SexOptions[0]);
   AddSelect(AgeItem,'年齢',Ord(haAdult),@AgeOptions[0]);
   AddSelect(StyleItem,'描画スタイル',Ord(hdsReal),@StyleOptions[0]);

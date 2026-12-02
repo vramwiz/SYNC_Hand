@@ -25,7 +25,7 @@ type
     FStart, FLast: TPoint;
     FYaw, FPitch, FZoom: Single;
     FRight, FDown, FAway: TVec3;
-    FScale: Single;
+    FScale, FOriginY: Single;
     FDirty: Boolean;
     procedure Camera;
     function ProjectVector(const V: TVec3): TVec3;
@@ -132,14 +132,16 @@ end;
 
 procedure THandPreview.Camera;
 var
-  SY, CY, SP, CP: Single;
+  SY, CY, SP, CP, ArmDelta: Single;
 begin
   SinCos(FYaw,SY,CY);
   SinCos(FPitch,SP,CP);
   FRight := Vec(CY,0,-SY);
   FDown := Vec(-SY*SP,CP,-CY*SP);
   FAway := Vec(SY*CP,SP,CY*CP);
-  FScale := Max(0.01,Min(ClientHeight/485,ClientWidth/265)*FZoom*FEditor.FShape.Size);
+  ArmDelta := HandArmSpanDelta(FEditor.FOptions.ArmLength);
+  FOriginY := 76+ArmDelta*0.5;
+  FScale := Max(0.01,Min(ClientHeight/(485+ArmDelta),ClientWidth/265)*FZoom*FEditor.FShape.Size);
 end;
 
 function THandPreview.ProjectVector(const V: TVec3): TVec3;
@@ -153,7 +155,7 @@ end;
 
 function THandPreview.ProjectPoint(const V: TVec3): TVec3;
 begin
-  Result := ProjectVector(Subtract(V,Vec(0,76,0)));
+  Result := ProjectVector(Subtract(V,Vec(0,FOriginY,0)));
   Result.X := Result.X+ClientWidth*0.5;
   Result.Y := Result.Y+ClientHeight*0.49;
 end;
@@ -539,6 +541,7 @@ begin
 
   FShape := HandProportions(Options.Age,Options.Sex);
   FModel := VariantModel(Options.Age,Options.Sex,FShape);
+  FModel.SetArmLength(Options.ArmLength);
   if Options.NailGrowth > 0 then FModel.SetNailGrowth(Options.NailGrowth);
   FPreview := THandPreview.Create(Self);
   FPreview.Parent := Self;

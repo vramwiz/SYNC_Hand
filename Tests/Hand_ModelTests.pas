@@ -440,6 +440,57 @@ begin
   Writeln('Nail length: PASS');
 end;
 
+procedure CheckArmLength;
+var
+  Model, Short, Extended: THandModel;
+  I: Integer;
+  WristY, MaxY, ShortY, LongY, WristWidth, ElbowWidth: Single;
+  V, W: THandVertex;
+begin
+  Model := BuildHandModel;
+  Short := Model;
+  Extended := Model;
+  Short.SetArmLength(0);
+  Extended.SetArmLength(100);
+  WristY := Model.Joints[1].Position.Y;
+  MaxY := WristY;
+  ShortY := WristY;
+  LongY := WristY;
+  WristWidth := 0;
+  ElbowWidth := 0;
+  for I := 0 to High(Model.Skin.Vertices) do
+  begin
+    V := Model.Skin.Vertices[I];
+    W := Extended.Skin.Vertices[I];
+    if V.Position.Y <= WristY then
+    begin
+      Check(CompareMem(@V,@W,SizeOf(V)) and
+        CompareMem(@V,@Short.Skin.Vertices[I],SizeOf(V)),'Arm length preserves the hand');
+      if V.Position.Y >= WristY-8 then
+        WristWidth := Max(WristWidth,Abs(V.Position.X-Model.Joints[1].Position.X));
+      Continue;
+    end;
+    MaxY := Max(MaxY,V.Position.Y);
+    ShortY := Max(ShortY,Short.Skin.Vertices[I].Position.Y);
+    LongY := Max(LongY,W.Position.Y);
+    if V.Position.Y >= 265 then
+      ElbowWidth := Max(ElbowWidth,Abs(W.Position.X-Model.Joints[1].Position.X));
+    Check(SameValue(Dot(W.Normal,W.Normal),1,1E-4) and
+      SameValue(Dot(Short.Skin.Vertices[I].Normal,Short.Skin.Vertices[I].Normal),1,1E-4),
+      'Arm normals remain usable at both limits');
+  end;
+  Check((MaxY > 290) and (ShortY < WristY+1) and (LongY < HandArmAnchorHeight(100)*0.5) and
+    SameValue(LongY-WristY,2*(MaxY-WristY),1E-3),'Arm length and anchor at both limits');
+  Check(ElbowWidth > WristWidth+9,'Forearm tapers from the elbow to the wrist');
+  Check((Short.Joints[0].Position.Y < WristY+1) and
+    SameValue(Extended.Joints[0].Position.Y-WristY,2*(Model.Joints[0].Position.Y-WristY),1E-3),
+    'Forearm root follows the adjusted length');
+  for I := 1 to High(Model.Joints) do
+    Check(CompareMem(@Model.Joints[I],@Short.Joints[I],SizeOf(THandJoint)) and
+      CompareMem(@Model.Joints[I],@Extended.Joints[I],SizeOf(THandJoint)),
+      'Wrist and finger joints remain fixed');
+end;
+
 procedure CheckEditablePoses;
 var
   Shape: THandProportions;
@@ -505,6 +556,7 @@ begin
   CheckModel(SkinCount);
   CheckAppearanceModels(VariantCounts);
   CheckNailGrowth;
+  CheckArmLength;
   CheckEditablePoses;
 end;
 

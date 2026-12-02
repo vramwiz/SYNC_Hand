@@ -34,7 +34,7 @@ var
   CameraMode, CameraQueries, SkinCount, BoneCount, OutlineCount, DrawCalls: Integer;
   ExpectedSkinCount: Integer;
   VariantSkinCount: THandVariantSkinCounts;
-  ExpectedSize: Single;
+  ExpectedSize, ExpectedArmLength: Single;
   PreviousDepth: Single;
   ViewAxis: TVec3;
   HasImage, HasAnchor, Cull, CameraModeActive, ExpectBones, ExpectOutline, FailDraw: Boolean;
@@ -46,7 +46,8 @@ end;
 
 procedure SetAnchor(Width, Height: Integer); cdecl;
 begin
-  HasAnchor := (Width = Round(HandAnchorWidth*ExpectedSize)) and (Height = Round(HandAnchorHeight*ExpectedSize));
+  HasAnchor := (Width = Round(HandAnchorWidth*ExpectedSize)) and
+    (Height = Round(HandArmAnchorHeight(ExpectedArmLength)*ExpectedSize));
 end;
 
 procedure SetCull(Value: Boolean); cdecl;
@@ -205,7 +206,7 @@ var
   PoseItem, AfterPoseItem, LegacyPoseItem, SexItem, AgeItem, StyleItem, GlossItem: PFILTER_ITEM_SELECT;
   PoseList: PSelectOption;
   EditorButton: PFILTER_ITEM_BUTTON;
-  BlendItem, LegacyBlendItem, NailGrowthItem: PFILTER_ITEM_TRACK;
+  BlendItem, LegacyBlendItem, NailGrowthItem, ArmLengthItem: PFILTER_ITEM_TRACK;
   PoseDataItem: PFILTER_ITEM_STRING;
   RightSkin, RightBones, OtherSkin: TArray<TVertexColorNorm>;
 
@@ -505,6 +506,36 @@ var
     ExpectedSkinCount := VariantSkinCount[haAdult,hsMale];
   end;
 
+  procedure CheckArmLengthDraws;
+  var
+    LengthValue: Integer;
+    Standard, Altered: TArray<TVertexColorNorm>;
+    V: TVertexColorNorm;
+    MaxY: Single;
+  begin
+    Draw(True);
+    Standard := Snapshot(SkinBuffer);
+    for LengthValue in [0,100] do
+    begin
+      ExpectedArmLength := LengthValue;
+      ArmLengthItem^.Value := LengthValue;
+      Draw(True);
+      Altered := Snapshot(SkinBuffer);
+      MaxY := 0;
+      for V in Altered do MaxY := Max(MaxY,V.Y);
+      if LengthValue = 0 then Check(MaxY < 126,'Zero arm length draws only the hand')
+      else Check(MaxY > 465,'Full arm length reaches the elbow');
+      MirrorItem^.Value := 1;
+      Draw(True);
+      CompareGeometry(Altered,Snapshot(SkinBuffer),True);
+      MirrorItem^.Value := 0;
+    end;
+    ExpectedArmLength := DefaultArmLength;
+    ArmLengthItem^.Value := DefaultArmLength;
+    Draw(True);
+    Check(CompareMem(SkinBuffer.Memory,@Standard[0],SkinBuffer.Size),'Default arm length restores standard drawing');
+  end;
+
   procedure CheckNailGlossDraws;
   var
     Style, Changed: Integer;
@@ -790,6 +821,11 @@ var
       MirrorItem := Items^;
       Check((string(MirrorItem^.Name) = '左右反転') and (MirrorItem^.Value = 0),'Right hand default');
       Inc(Items);
+      ArmLengthItem := Items^;
+      Check((string(ArmLengthItem^.Name) = '腕の長さ') and (ArmLengthItem^.Value = DefaultArmLength) and
+        (ArmLengthItem^.S = 0) and (ArmLengthItem^.E = 100) and (ArmLengthItem^.Step = 1),
+        'Arm length range and default');
+      Inc(Items);
       SexItem := Items^;
       Check((string(SexItem^.Name) = '性別') and (SexItem^.Value = Ord(hsMale)),'Male default');
       SexList := PSelectOption(SexItem^.List);
@@ -982,6 +1018,7 @@ var
           CheckPalmColor;
           CheckDrawingStyles;
           CheckNailGlossDraws;
+          CheckArmLengthDraws;
         end;
 
         PoseItem^.Value := Ord(hpOpen);
@@ -1049,6 +1086,7 @@ begin
   try
     CheckModels(ExpectedSkinCount,VariantSkinCount);
     ExpectedSize := 1;
+    ExpectedArmLength := DefaultArmLength;
     SkinBuffer := TMemoryStream.Create;
     BonesBuffer := nil;
     try

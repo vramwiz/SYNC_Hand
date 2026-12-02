@@ -31,7 +31,7 @@ type
     Colors: THandColors;
     HasEdit: Boolean;
     EditPoses: THandPosePair;
-    PoseMix, NailGrowth, NailGloss: Single;
+    PoseMix, NailGrowth, NailGloss, ArmLength: Single;
   end;
 
   THandPalette = record
@@ -61,7 +61,7 @@ type
     FVariant: TRenderHand;
     FHasEdit: Boolean;
     FEditPoses: THandPosePair;
-    FPoseMix, FNailGrowth, FNailGloss: Single;
+    FPoseMix, FNailGrowth, FNailGloss, FArmLength: Single;
     FAlpha: Single;
     FPose: THandPose;
     FMirrored, FSorted, FValid: Boolean;
@@ -450,7 +450,7 @@ function THandRenderer.GeometryChanged(const Options: THandDrawOptions): Boolean
 begin
   Result := not FValid or (FAge <> Options.Age) or (FSex <> Options.Sex) or
     (FPose <> Options.Pose) or (FMirrored <> Options.Mirrored) or (FNailGrowth <> Options.NailGrowth) or
-    (FHasEdit <> Options.HasEdit) or (Options.HasEdit and
+    (FArmLength <> Options.ArmLength) or (FHasEdit <> Options.HasEdit) or (Options.HasEdit and
       ((FPoseMix <> Options.PoseMix) or
         not CompareMem(@FEditPoses,@Options.EditPoses,SizeOf(FEditPoses))));
 end;
@@ -464,18 +464,21 @@ var
   View: TRenderHand;
 begin
   if not Options.HasEdit and (Options.NailGrowth = 0) and
-    (Options.Age = haAdult) and (Options.Sex = hsMale) then
+    (Options.ArmLength = DefaultArmLength) and (Options.Age = haAdult) and
+    (Options.Sex = hsMale) then
     Exit(@Hands[Options.Pose,Options.Mirrored]);
   if GeometryChanged(Options) then
   begin
     Hand := VariantModel(Options.Age,Options.Sex,Shape);
     if Options.NailGrowth > 0 then Hand.SetNailGrowth(Options.NailGrowth);
+    Hand.SetArmLength(Options.ArmLength);
     if Options.HasEdit then
       Posed := BuildEditedHand(Hand,Options.EditPoses,Options.PoseMix)
     else
       Posed := BuildHandPose(Hand,Options.Pose);
     // 基本ポーズの配列は共有モデルを指すため、サイズや反転を適用する前に複製する。
-    if not Options.HasEdit and (Options.Pose = hpOpen) then
+    if not Options.HasEdit and (Options.Pose = hpOpen) and
+      (Options.ArmLength = DefaultArmLength) then
     begin
       if Options.NailGrowth = 0 then Posed.Skin.Vertices := Copy(Posed.Skin.Vertices);
       Posed.Joints := Copy(Posed.Joints);
@@ -656,6 +659,7 @@ begin
   FPoseMix := Options.PoseMix;
   FNailGrowth := Options.NailGrowth;
   FNailGloss := Options.NailGloss;
+  FArmLength := Options.ArmLength;
   FMirrored := Options.Mirrored;
   FValid := True;
 end;
@@ -694,7 +698,8 @@ begin
   Video^.SetImageData(@WhitePixel,1,1);
   Shape := HandProportions(Options.Age,Options.Sex);
   if Assigned(Video^.SetDefaultAnchor) then
-    Video^.SetDefaultAnchor(Round(HandAnchorWidth*Shape.Size),Round(HandAnchorHeight*Shape.Size));
+    Video^.SetDefaultAnchor(Round(HandAnchorWidth*Shape.Size),
+      Round(HandArmAnchorHeight(Options.ArmLength)*Shape.Size));
   HasOutput := Assigned(Video^.GetOutputImageParam) and
     Video^.GetOutputImageParam(nil,0,@Output,SizeOf(Output));
   if HasOutput and (Output.Alpha <= 0) then Exit;
