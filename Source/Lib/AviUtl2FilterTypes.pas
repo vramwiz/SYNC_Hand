@@ -80,12 +80,16 @@ type
     GetFocusObjectSection: Pointer;
     GetObjectSectionFrame: function(Obj: OBJECT_HANDLE; Section: Integer): Integer; cdecl;
     // get_object_track_value ～ set_effect_item_value.
-    BeforeGetEffectTrackValue: array[41..58] of Pointer;
+    BeforeFindEffect: array[41..49] of Pointer;
+    FindEffect: function(Obj: OBJECT_HANDLE; Effect: LPCWSTR): Pointer; cdecl;
+    BeforeGetEffectTrackValue: array[51..58] of Pointer;
     GetEffectTrackValue: function(Effect: Pointer; Item: LPCWSTR;
       Frame: Double; Value: PDouble): Boolean; cdecl;
     GetEffectCheckValue: Pointer;
     GetEffectTrackInfo: function(Effect: Pointer; Item: LPCWSTR;
       Info: PTrackInfo; InfoSize: Integer): Boolean; cdecl;
+    BeforeGetEffectID: array[62..81] of Pointer;
+    GetEffectID: function(Effect: Pointer): Int64; cdecl;
   end;
 
   PSCENE_INFO = ^TSCENE_INFO;
@@ -93,6 +97,8 @@ type
     Width, Height: Integer;
     Rate, Scale: Integer;
     SampleRate: Integer;
+    ID, OriginID, Flag: Integer;
+    RenderingID: Int64;
   end;
 
   POBJECT_INFO = ^TOBJECT_INFO;
@@ -135,6 +141,10 @@ type
     R, G, B, A: Byte;
   end;
   PPIXEL_RGBA = ^TPIXEL_RGBA;
+
+  TVertexColor = record
+    X, Y, Z, R, G, B, A: Single;
+  end;
 
   TVertexColorNorm = record
     X, Y, Z, R, G, B, A, NX, NY, NZ: Single;
@@ -288,6 +298,7 @@ type
   end;
 
 const
+  VERTEX_TRIANGLE_COLOR = 1;
   VERTEX_TRIANGLE_COLOR_NORM = 2;
   VERTEX_QUAD_COLOR_NORM = 6;
   VERTEX_QUAD_TEXTURE_NORM = 8;

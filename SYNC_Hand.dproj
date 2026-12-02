@@ -44,6 +44,12 @@
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;Vcl;$(DCC_Namespace)</DCC_Namespace>
         <DCC_UnitSearchPath>.\Source\Common;.\Source\Lib;.\Source\Lib\FilterTable;.\Source\Plugin\Filter;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>SYNC_Hand</SanitizedProjectName>
+        <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
+        <VerInfo_MajorVer>1</VerInfo_MajorVer>
+        <VerInfo_MinorVer>0</VerInfo_MinorVer>
+        <VerInfo_Release>0</VerInfo_Release>
+        <VerInfo_Build>0</VerInfo_Build>
+        <VerInfo_Keys>CompanyName=VRAMの魔術師;FileDescription=手の演出;FileVersion=1.0.0.0;InternalName=SYNC_Hand;LegalCopyright=Copyright (c) 2026 VRAMの魔術師;OriginalFilename=SYNC_Hand.auf2;ProductName=SYNC_Hand;ProductVersion=1.0.0</VerInfo_Keys>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1)'!=''">
         <DCC_DebugDCUs>true</DCC_DebugDCUs>
@@ -94,7 +100,10 @@
         <DCCReference Include="Source\Common\Hand_Mesh.pas"/>
         <DCCReference Include="Source\Common\Hand_Details.pas"/>
         <DCCReference Include="Source\Common\Hand_Model.pas"/>
+        <DCCReference Include="Source\Common\Hand_Pose.pas"/>
         <DCCReference Include="Source\Common\Hand_Renderer.pas"/>
+        <DCCReference Include="Source\Lib\SYNC_DarkPopupMenu.pas"/>
+        <DCCReference Include="Source\Plugin\Filter\Hand_PoseEditor.pas"/>
         <DCCReference Include="Source\Plugin\Filter\SYNC_Hand_FilterPlugin.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>

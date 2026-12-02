@@ -12,7 +12,10 @@ uses
   Hand_Mesh in 'Source\Common\Hand_Mesh.pas',
   Hand_Details in 'Source\Common\Hand_Details.pas',
   Hand_Model in 'Source\Common\Hand_Model.pas',
+  Hand_Pose in 'Source\Common\Hand_Pose.pas',
   Hand_Renderer in 'Source\Common\Hand_Renderer.pas',
+  SYNC_DarkPopupMenu in 'Source\Lib\SYNC_DarkPopupMenu.pas',
+  Hand_PoseEditor in 'Source\Plugin\Filter\Hand_PoseEditor.pas',
   SYNC_Hand_FilterPlugin in 'Source\Plugin\Filter\SYNC_Hand_FilterPlugin.pas';
 
 {$R *.res}

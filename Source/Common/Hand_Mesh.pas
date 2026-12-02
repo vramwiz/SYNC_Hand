@@ -13,7 +13,7 @@ type
 
   THandVertex = record
     Position, Normal: TVec3;
-    Nail, NailTip, Crease: Single;
+    Nail, NailTip, NailGlint, Crease, PalmCrease, PalmTone: Single;
   end;
 
   THandTriangle = array[0..2] of Integer;

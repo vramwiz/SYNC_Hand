@@ -10,7 +10,7 @@ uses
   Hand_Mesh;
 
 type
-  THandDetailKind = (dkNail, dkCrease);
+  THandDetailKind = (dkNail, dkCrease, dkPalmCrease);
   THandDetail = record
     Kind: THandDetailKind;
     Joint: Integer;
@@ -18,6 +18,7 @@ type
     Points: array[0..3] of TVec3;
     Axis, Across: TVec3;
     HalfLength, HalfWidth, Roundness, Strength: Single;
+    NailExtension, NailGrowthRange, NailFingerDepth: Single;
     PalmSide: Boolean;
     procedure MirrorX;
   end;
@@ -25,17 +26,26 @@ type
   THandNailStyle = record
     // 幅は指の半幅に対する比、長さは末節の長さに対する半長の比。
     // Roundness=2 で楕円。値を大きくすると角丸の四角形に近づく。
-    WidthRatio, LengthRatio, Roundness: Single;
+    WidthRatio, LengthRatio, Roundness, TipExtensionRatio: Single;
   end;
 
-function NailDetail(Joint: Integer; const Base, Tip: TVec3; FingerHalfWidth: Single;
+  THandNailSample = record
+    Vertex, Detail: Integer;
+    RestPosition: TVec3;
+    Along, Across, Side, DorsalDepth: Single;
+  end;
+
+function NailDetail(Joint: Integer; const Base, Tip: TVec3; FingerHalfWidth, FingerHalfDepth: Single;
   const Style: THandNailStyle): THandDetail;
 function CreaseDetail(Joint: Integer; const A, B, C, D: TVec3; HalfWidth, Strength: Single;
-  PalmSide: Boolean): THandDetail;
+  PalmSide: Boolean; Kind: THandDetailKind = dkCrease): THandDetail;
 
 // 細部付近だけ面を細分化する。境界の中点を共有し、連続したメッシュを返す。
 function RefineHandSurface(const Skin: THandMesh; const Details: TArray<THandDetail>;
-  const JointPositions: TArray<TVec3>): THandMesh;
+  const JointPositions: TArray<TVec3>; out NailSamples: TArray<THandNailSample>): THandMesh;
+// 基準の指先を使い、細分化済みの爪の領域だけを 0～1 の長さに更新する。
+procedure ApplyNailGrowth(var Skin: THandMesh; const Details: TArray<THandDetail>;
+  const Samples: TArray<THandNailSample>; Growth: Single);
 
 implementation
 
@@ -62,10 +72,11 @@ begin
   for I := 0 to High(Points) do Points[I].X := -Points[I].X;
 end;
 
-function NailDetail(Joint: Integer; const Base, Tip: TVec3; FingerHalfWidth: Single;
+function NailDetail(Joint: Integer; const Base, Tip: TVec3; FingerHalfWidth, FingerHalfDepth: Single;
   const Style: THandNailStyle): THandDetail;
 var
   Span: TVec3;
+  SpanLength: Single;
 begin
   Result := Default(THandDetail);
   Result.Kind := dkNail;
@@ -75,16 +86,21 @@ begin
   Result.Axis := Normalize(Span);
   Result.Across := Vec(-Result.Axis.Y,Result.Axis.X,0);
   Result.Points[0] := Scale(Span,0.64);
-  Result.HalfLength := Sqrt(Dot(Span,Span))*Style.LengthRatio;
+  Result.Points[0].Z := Tip.Z-Base.Z;
+  Result.NailFingerDepth := FingerHalfDepth;
+  SpanLength := Sqrt(Dot(Span,Span));
+  Result.HalfLength := SpanLength*Style.LengthRatio;
+  Result.NailExtension := SpanLength*Style.TipExtensionRatio;
+  Result.NailGrowthRange := SpanLength*0.38;
   Result.HalfWidth := FingerHalfWidth*Style.WidthRatio;
   Result.Roundness := Style.Roundness;
 end;
 
 function CreaseDetail(Joint: Integer; const A, B, C, D: TVec3; HalfWidth, Strength: Single;
-  PalmSide: Boolean): THandDetail;
+  PalmSide: Boolean; Kind: THandDetailKind): THandDetail;
 begin
   Result := Default(THandDetail);
-  Result.Kind := dkCrease;
+  Result.Kind := Kind;
   Result.Joint := Joint;
   Result.Points[0] := A;
   Result.Points[1] := B;
@@ -107,7 +123,7 @@ function PrepareSample(const Detail: THandDetail; const JointPosition: TVec3): T
 var
   I: Integer;
   P: TVec3;
-  T, S, RadiusX, RadiusY: Single;
+  T, S, RadiusX, RadiusY, ExtraReach: Single;
 begin
   Result.Detail := Detail;
   for I := 0 to High(Detail.Points) do
@@ -115,8 +131,13 @@ begin
   P := Result.Detail.Points[0];
   if Detail.Kind = dkNail then
   begin
-    RadiusX := Abs(Detail.Axis.X)*Detail.HalfLength+Abs(Detail.Across.X)*Detail.HalfWidth*1.1+1;
-    RadiusY := Abs(Detail.Axis.Y)*Detail.HalfLength+Abs(Detail.Across.Y)*Detail.HalfWidth*1.1+1;
+    // 最大まで伸ばす場合に使う指先も、基準メッシュを作るときに細分化しておく。
+    ExtraReach := Max(0.75*Detail.HalfLength,Detail.NailExtension+Detail.NailGrowthRange);
+    P := Add(P,Scale(Detail.Axis,ExtraReach*0.5));
+    RadiusX := Abs(Detail.Axis.X)*(Detail.HalfLength+ExtraReach*0.5)+
+      Abs(Detail.Across.X)*Detail.HalfWidth*1.25+1;
+    RadiusY := Abs(Detail.Axis.Y)*(Detail.HalfLength+ExtraReach*0.5)+
+      Abs(Detail.Across.Y)*Detail.HalfWidth*1.25+1;
     Result.MinX := P.X-RadiusX;
     Result.MaxX := P.X+RadiusX;
     Result.MinY := P.Y-RadiusY;
@@ -145,27 +166,60 @@ begin
   Result.MaxY := Result.MaxY+Detail.HalfWidth+1.4;
 end;
 
-procedure ShadeNail(var Vertex: THandVertex; const Detail: THandDetail; Side: Single);
+procedure ApplyNailGrowth(var Skin: THandMesh; const Details: TArray<THandDetail>;
+  const Samples: TArray<THandNailSample>; Growth: Single);
 var
-  Delta: TVec3;
-  U, V, Outline, Coverage: Single;
+  Sample: THandNailSample;
+  Detail: ^THandDetail;
+  Vertex: ^THandVertex;
+  U, V, Outline, GrowthLength, PaintLength, TipShift, Along, Across, FreeEdge: Single;
 begin
-  Delta := Subtract(Vertex.Position,Detail.Points[0]);
-  U := Dot(Delta,Detail.Axis)/Detail.HalfLength;
-  V := Dot(Delta,Detail.Across)/(Detail.HalfWidth*(1-0.12*EnsureRange(U,-1.0,1.0)));
-  if (Abs(U) > 1.1) or (Abs(V) > 1.1) then Exit;
-  // 指の厚みをたどり、短い爪先と丸い甘皮を持つ輪郭にする。
-  Outline := Power(Power(Abs(U),Detail.Roundness)+Power(Abs(V),Detail.Roundness),
-    1/Detail.Roundness);
-  Coverage := Side*(1-Ease(0.88,1.04,Outline));
-  Vertex.Nail := Max(Vertex.Nail,Coverage);
-  Vertex.NailTip := Max(Vertex.NailTip,Coverage*Ease(0.48,0.92,U));
+  for Sample in Samples do
+  begin
+    Detail := @Details[Sample.Detail];
+    Vertex := @Skin.Vertices[Sample.Vertex];
+    GrowthLength := Growth*Detail^.NailGrowthRange;
+    // 甘皮の側を固定し、爪先側へ輪郭を伸ばす。
+    PaintLength := 0.5*(Detail^.NailExtension+GrowthLength);
+    U := (Sample.Along-PaintLength*0.5)/(Detail^.HalfLength+PaintLength*0.5);
+    V := Sample.Across/(Detail^.HalfWidth*(1-0.12*EnsureRange(U,-1.0,1.0)));
+    Vertex^.Nail := 0;
+    Vertex^.NailTip := 0;
+    Vertex^.NailGlint := 0;
+    if (Abs(U) <= 1.1) and (Abs(V) <= 1.1) then
+    begin
+      Outline := Power(Power(Abs(U),Detail^.Roundness)+Power(Abs(V),Detail^.Roundness),
+        1/Detail^.Roundness);
+      Vertex^.Nail := Sample.Side*(1-Ease(0.88,1.04,Outline));
+      Vertex^.NailTip := Vertex^.Nail*Ease(0.48,0.92,U)*(1+0.65*Growth);
+      // 爪の曲面に沿った細長い反射を、爪の長さと一緒に変形させる。
+      Vertex^.NailGlint := Vertex^.Nail*(1-Ease(0.36,1.0,
+        Sqr((U+0.08)/0.59)+Sqr((V+0.28-0.12*U)/0.215)));
+    end;
+    // 伸びた爪先は指腹から離れた面に明るい縁を作る。
+    Along := Sample.Along/Detail^.HalfLength;
+    Across := Abs(Sample.Across/Detail^.HalfWidth);
+    FreeEdge := Growth*Ease(0.75,1.27,Along)*Ease(-0.12,0.53,Sample.DorsalDepth)*
+      (1-Ease(0.53,0.99,Across));
+    Vertex^.Nail := Max(Vertex^.Nail,FreeEdge);
+    Vertex^.NailTip := Max(Vertex^.NailTip,1.45*FreeEdge);
+
+    // 深さと幅に応じて爪側だけを前へ出す。先端まで押し出し量を増やし、面の折り返しを抑える。
+    TipShift := 0.32*Detail^.NailExtension*Sample.Side*Ease(0.4,1.05,Along)*
+      (1-Ease(1.25,1.75,Along))*(1-Ease(0.50,1.20,Across))+
+      0.39*GrowthLength*Ease(0.38,1.38,Along)*Ease(-0.20,0.78,Sample.DorsalDepth)*
+      (1-Ease(0.55,1.20,Across));
+    Vertex^.Position := Add(Sample.RestPosition,Scale(Vertex^.Normal,
+      0.29*Vertex^.Nail-0.15*Max(Vertex^.Crease,Vertex^.PalmCrease)));
+    if TipShift > 0 then
+      Vertex^.Position := Add(Vertex^.Position,Scale(Detail^.Axis,TipShift));
+  end;
 end;
 
 procedure ShadeCrease(var Vertex: THandVertex; const Sample: TDetailSample; Side: Single);
 var
   I: Integer;
-  U, VX, VY, DX, DY, D2, Best, T, Width, Fade: Single;
+  U, VX, VY, DX, DY, D2, Best, T, Width, Fade, Coverage: Single;
 begin
   Best := MaxSingle;
   T := 0;
@@ -183,22 +237,27 @@ begin
   end;
   Fade := Ease(0,0.20,T)*(1-Ease(0.80,1,T));
   Width := Sample.Detail.HalfWidth*(0.58+0.42*Fade);
-  Vertex.Crease := Max(Vertex.Crease,Sample.Detail.Strength*Side*Fade*
-    (1-Ease(0.10,1,Sqrt(Best)/Width)));
+  Coverage := Sample.Detail.Strength*Side*Fade*(1-Ease(0.10,1,Sqrt(Best)/Width));
+  if Sample.Detail.Kind = dkPalmCrease then
+    Vertex.PalmCrease := Max(Vertex.PalmCrease,Coverage)
+  else
+    Vertex.Crease := Max(Vertex.Crease,Coverage);
 end;
 
 function RefineHandSurface(const Skin: THandMesh; const Details: TArray<THandDetail>;
-  const JointPositions: TArray<TVec3>): THandMesh;
+  const JointPositions: TArray<TVec3>; out NailSamples: TArray<THandNailSample>): THandMesh;
 var
   Samples: TArray<TDetailSample>;
   Vertices: TList<THandVertex>;
   Triangles: TList<THandTriangle>;
   EdgeVertices: TDictionary<UInt64,Integer>;
   Face: THandTriangle;
-  I: Integer;
+  I, J, NailCount: Integer;
   V: THandVertex;
   Sample: TDetailSample;
-  Side, NormalZ: Single;
+  Nail: THandNailSample;
+  Delta: TVec3;
+  Side, NormalZ, Along, Across, BestAcross, AcrossRatio, DorsalDepth: Single;
 
   function SplitLength(A, B: Integer): Single;
   var
@@ -221,10 +280,16 @@ var
     for S in Samples do
     begin
       if (X1 < S.MinX) or (X0 > S.MaxX) or (Y1 < S.MinY) or (Y0 > S.MaxY) then Continue;
+      if S.Detail.Kind = dkNail then
+      begin
+        if (Min(V1.Position.Z,V2.Position.Z) <=
+          S.Detail.Points[0].Z+0.20*S.Detail.NailFingerDepth) or
+          (Min(V1.Normal.Z,V2.Normal.Z) < -0.12) then Exit(LengthSquared);
+        Continue;
+      end;
       if S.Detail.PalmSide then Z := Max(V1.Normal.Z,V2.Normal.Z)
       else Z := -Min(V1.Normal.Z,V2.Normal.Z);
       if Z <= 0.12 then Continue;
-      if S.Detail.Kind = dkNail then Exit(LengthSquared);
 
       // 掌の斜めの線は、曲線の区間に触れる辺だけを細かくする。
       Pad := S.Detail.HalfWidth+0.35;
@@ -307,24 +372,58 @@ begin
     Triangles.Free;
     Vertices.Free;
   end;
+  NailCount := 0;
+  SetLength(NailSamples,Length(Result.Vertices));
   for I := 0 to High(Result.Vertices) do
   begin
     V := Result.Vertices[I];
-    for Sample in Samples do
+    V.PalmTone := Max(0,V.Normal.Z);
+    BestAcross := 1.25;
+    Nail := Default(THandNailSample);
+    Nail.Detail := -1;
+    for J := 0 to High(Samples) do
     begin
+      Sample := Samples[J];
       if (V.Position.X < Sample.MinX) or (V.Position.X > Sample.MaxX) or
         (V.Position.Y < Sample.MinY) or (V.Position.Y > Sample.MaxY) then Continue;
       NormalZ := V.Normal.Z;
       if not Sample.Detail.PalmSide then NormalZ := -NormalZ;
       Side := Ease(0.18,0.55,NormalZ);
-      if Side <= 0 then Continue;
-      if Sample.Detail.Kind = dkNail then ShadeNail(V,Sample.Detail,Side)
-      else ShadeCrease(V,Sample,Side);
+      if Sample.Detail.Kind <> dkNail then
+      begin
+        if Side > 0 then ShadeCrease(V,Sample,Side);
+        Continue;
+      end;
+      Delta := Subtract(V.Position,Sample.Detail.Points[0]);
+      DorsalDepth := -Delta.Z/Sample.Detail.NailFingerDepth;
+      if (Side <= 0) and (DorsalDepth <= -0.20) then Continue;
+      Along := Dot(Delta,Sample.Detail.Axis);
+      if (Along < -1.1*Sample.Detail.HalfLength) or
+        (Along > 1.1*Sample.Detail.HalfLength+
+          Max(0.75*Sample.Detail.HalfLength,Sample.Detail.NailExtension+Sample.Detail.NailGrowthRange)) then Continue;
+      Across := Dot(Delta,Sample.Detail.Across);
+      AcrossRatio := Abs(Across)/Sample.Detail.HalfWidth;
+      if AcrossRatio >= BestAcross then Continue;
+      BestAcross := AcrossRatio;
+      Nail.Detail := J;
+      Nail.Along := Along;
+      Nail.Across := Across;
+      Nail.Side := Side;
+      Nail.DorsalDepth := DorsalDepth;
     end;
-    // 指の表面から爪の厚みだけを出す。一体の面なので奥行きの競合が起きない。
-    V.Position := Add(V.Position,Scale(V.Normal,0.29*V.Nail-0.15*V.Crease));
+    if Nail.Detail >= 0 then
+    begin
+      Nail.Vertex := I;
+      Nail.RestPosition := V.Position;
+      NailSamples[NailCount] := Nail;
+      Inc(NailCount);
+    end
+    else
+      V.Position := Add(V.Position,Scale(V.Normal,-0.15*Max(V.Crease,V.PalmCrease)));
     Result.Vertices[I] := V;
   end;
+  SetLength(NailSamples,NailCount);
+  ApplyNailGrowth(Result,Details,NailSamples,0);
 end;
 
 end.
